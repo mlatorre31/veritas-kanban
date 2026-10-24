@@ -35,6 +35,13 @@ describe('TaskService', () => {
     }
   });
 
+  async function readArchivedFile(taskId: string): Promise<string> {
+    const files = await fs.readdir(archiveDir);
+    const match = files.find((f) => f.startsWith(`${taskId}-`) && f.endsWith('.md'));
+    if (!match) throw new Error(`No archived file for ${taskId}`);
+    return fs.readFile(path.join(archiveDir, match), 'utf-8');
+  }
+
   describe('Task file parsing', () => {
     it('should parse a valid task file', async () => {
       const taskContent = `---
@@ -333,6 +340,196 @@ updated: '2026-01-26T10:00:00.000Z'
       const archiveFiles = await fs.readdir(archiveDir);
       const archivedTaskFiles = archiveFiles.filter((f) => f.startsWith(`${task.id}-`));
       expect(archivedTaskFiles.length).toBeGreaterThan(1);
+    });
+  });
+
+  describe('Archived task timestamps', () => {
+    it('stamps archivedAt on archive so getArchivedTask returns it', async () => {
+      const before = Date.now();
+      const task = await service.createTask({ title: 'Timestamped Archive' });
+
+      const result = await service.archiveTask(task.id);
+      expect(result).toBe(true);
+
+      const raw = await readArchivedFile(task.id);
+      expect(raw).toMatch(/^archivedAt: '?[0-9]{4}-[0-9]{2}-[0-9]{2}T/m);
+
+      const archived = await service.getArchivedTask(task.id);
+      expect(archived?.archivedAt).toBeDefined();
+      const stamped = new Date(archived?.archivedAt as string).getTime();
+      expect(Number.isNaN(stamped)).toBe(false);
+      expect(stamped).toBeGreaterThanOrEqual(before - 1000);
+      expect(stamped).toBeLessThanOrEqual(Date.now() + 1000);
+    });
+
+    it('restores with status done and no archivedAt in the restored frontmatter', async () => {
+      const task = await service.createTask({ title: 'Restore Clears Stamp' });
+      await service.archiveTask(task.id);
+      expect((await service.getArchivedTask(task.id))?.archivedAt).toBeDefined();
+
+      const restored = await service.restoreTask(task.id);
+      expect(restored).not.toBeNull();
+      expect(restored?.status).toBe('done');
+      expect(restored?.archivedAt).toBeUndefined();
+
+      const files = await fs.readdir(tasksDir);
+      const match = files.find((f) => f.startsWith(`${task.id}-`));
+      expect(match).toBeDefined();
+      const raw = await fs.readFile(path.join(tasksDir, match!), 'utf-8');
+      expect(raw).not.toMatch(/^archivedAt:/m);
+      expect(raw).toMatch(/^status: done$/m);
+    });
+
+    it('parses and lists a legacy archived file without archivedAt', async () => {
+      const legacy = `---
+id: task_20260101_legacy
+title: Legacy Archived
+type: code
+status: done
+priority: medium
+project: legacy-project
+created: '2026-01-01T00:00:00.000Z'
+updated: '2026-01-02T00:00:00.000Z'
+---
+Archived before archive time was recorded.
+`;
+      await fs.writeFile(path.join(archiveDir, 'task_20260101_legacy-legacy-archived.md'), legacy);
+
+      const archivedTasks = await service.listArchivedTasks();
+      const found = archivedTasks.find((t) => t.id === 'task_20260101_legacy');
+      expect(found).toBeDefined();
+      expect(found?.archivedAt).toBeUndefined();
+
+      const byId = await service.getArchivedTask('task_20260101_legacy');
+      expect(byId?.title).toBe('Legacy Archived');
+      expect(byId?.archivedAt).toBeUndefined();
+    });
+  });
+
+  describe('Archived file fidelity', () => {
+    it('preserves non-whitelisted frontmatter keys and the Review Comments section', async () => {
+      const id = 'task_20260301_preserve';
+      const filename = `${id}-preserve-extras.md`;
+      const original = `---
+id: ${id}
+title: Preserve Extras
+type: code
+status: in-progress
+priority: high
+project: demo
+created: '2026-03-01T00:00:00.000Z'
+updated: '2026-03-02T00:00:00.000Z'
+agents:
+  - agent-a
+qaGate: true
+costPrediction: 12.5
+runMode: autonomous
+actualCost: 3.25
+---
+Body survives archiving.
+
+## Review Comments
+
+- **src/a.ts:12** - Needs a guard clause.
+`;
+      await fs.writeFile(path.join(tasksDir, filename), original, 'utf-8');
+
+      // Force the service to load the file into its cache before archiving
+      const activeTasks = await service.listTasks();
+      expect(activeTasks.some((t) => t.id === id)).toBe(true);
+
+      const result = await service.archiveTask(id);
+      expect(result).toBe(true);
+
+      const archivedRaw = await readArchivedFile(id);
+      expect(archivedRaw).toMatch(/^archivedAt: '?[0-9]{4}-[0-9]{2}-[0-9]{2}T/m);
+
+      // Frontmatter keys outside parseTaskFile's whitelist survive untouched
+      expect(archivedRaw).toMatch(/^agents:\n {2}- agent-a$/m);
+      expect(archivedRaw).toMatch(/^qaGate: true$/m);
+      expect(archivedRaw).toMatch(/^costPrediction: 12\.5$/m);
+      expect(archivedRaw).toMatch(/^runMode: autonomous$/m);
+      expect(archivedRaw).toMatch(/^actualCost: 3\.25$/m);
+
+      // Body and review section survive verbatim
+      expect(archivedRaw).toContain('Body survives archiving.');
+      expect(archivedRaw).toContain('## Review Comments');
+      expect(archivedRaw).toContain('- **src/a.ts:12** - Needs a guard clause.');
+
+      // The live source file is moved, never rewritten in place
+      await expect(fs.readFile(path.join(tasksDir, filename), 'utf-8')).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+
+      // No leftover temp file in the archive directory
+      const archiveFiles = await fs.readdir(archiveDir);
+      expect(archiveFiles.filter((f) => f.endsWith('.tmp'))).toHaveLength(0);
+    });
+
+    it('preserves non-whitelisted keys and the Review Comments section across restore', async () => {
+      const id = 'task_20260301_restore';
+      const filename = `${id}-restore-extras.md`;
+      const original = `---
+id: ${id}
+title: Restore Extras
+type: code
+status: in-progress
+priority: high
+project: demo
+created: '2026-03-01T00:00:00.000Z'
+updated: '2026-03-02T00:00:00.000Z'
+agents:
+  - agent-a
+qaGate: true
+costPrediction: 12.5
+runMode: autonomous
+actualCost: 3.25
+---
+Body survives archiving and restoring.
+
+## Review Comments
+
+- **src/a.ts:12** - Needs a guard clause.
+`;
+      await fs.writeFile(path.join(tasksDir, filename), original, 'utf-8');
+      await service.listTasks();
+      expect(await service.archiveTask(id)).toBe(true);
+
+      const restored = await service.restoreTask(id);
+      expect(restored).not.toBeNull();
+      expect(restored?.status).toBe('done');
+      expect(restored?.archivedAt).toBeUndefined();
+
+      const activeFiles = await fs.readdir(tasksDir);
+      const match = activeFiles.find((f) => f.startsWith(`${id}-`) && f.endsWith('.md'));
+      expect(match).toBeDefined();
+      const raw = await fs.readFile(path.join(tasksDir, match!), 'utf-8');
+
+      // Non-whitelisted frontmatter keys survive the restore
+      expect(raw).toMatch(/^agents:\n {2}- agent-a$/m);
+      expect(raw).toMatch(/^qaGate: true$/m);
+      expect(raw).toMatch(/^costPrediction: 12\.5$/m);
+      expect(raw).toMatch(/^runMode: autonomous$/m);
+      expect(raw).toMatch(/^actualCost: 3\.25$/m);
+
+      // Restore stamps status/updated and drops the archive stamp
+      expect(raw).toMatch(/^status: done$/m);
+      expect(raw).not.toMatch(/^archivedAt:/m);
+      const updatedMatch = raw.match(/^updated: '?([^'\n]+)'?$/m);
+      expect(updatedMatch).not.toBeNull();
+      expect(new Date(updatedMatch![1]).getTime()).toBeGreaterThan(
+        new Date('2026-03-02T00:00:00.000Z').getTime()
+      );
+
+      // Body and review section survive verbatim
+      expect(raw).toContain('Body survives archiving and restoring.');
+      expect(raw).toContain('## Review Comments');
+      expect(raw).toContain('- **src/a.ts:12** - Needs a guard clause.');
+
+      // The archived source is unlinked, and no temp file is left behind
+      const archiveFiles = await fs.readdir(archiveDir);
+      expect(archiveFiles.filter((f) => f.startsWith(`${id}-`))).toHaveLength(0);
+      expect(activeFiles.filter((f) => f.endsWith('.tmp'))).toHaveLength(0);
     });
   });
 

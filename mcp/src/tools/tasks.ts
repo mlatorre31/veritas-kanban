@@ -36,6 +36,15 @@ const TaskIdSchema = z.object({
   id: z.string().min(1),
 });
 
+const ListArchivedTasksSchema = z.object({
+  project: z.string().optional(),
+});
+
+/** Resolve an archived task by exact id or id suffix (same semantics as findTask). */
+function findArchivedTask(tasks: Task[], id: string): Task | undefined {
+  return tasks.find((t) => t.id === id || t.id.endsWith(id));
+}
+
 export const taskTools = [
   {
     name: 'list_tasks',
@@ -187,6 +196,48 @@ export const taskTools = [
       required: ['id'],
     },
   },
+  {
+    name: 'list_archived_tasks',
+    description: 'List archived tasks in Veritas Kanban. Can be filtered by project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: {
+          type: 'string',
+          description: 'Filter by project name',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_archived_task',
+    description:
+      'Get full details of an archived task by ID, including its comments (supports partial ID matching)',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Task ID or partial ID (last 6+ characters)',
+        },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'restore_task',
+    description: 'Restore an archived task back to the active board (status becomes done)',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Task ID or partial ID (last 6+ characters)',
+        },
+      },
+      required: ['id'],
+    },
+  },
 ];
 
 export async function handleTaskTool(name: string, args: any): Promise<any> {
@@ -310,6 +361,106 @@ export async function handleTaskTool(name: string, args: any): Promise<any> {
 
       return {
         content: [{ type: 'text', text: `Task deleted: ${task.id}` }],
+      };
+    }
+
+    case 'list_archived_tasks': {
+      const params = ListArchivedTasksSchema.parse(args || {});
+      let tasks = await api<Task[]>('/api/tasks/archived');
+
+      if (params.project) {
+        tasks = tasks.filter((t) => t.project === params.project);
+
+        if (tasks.length === 0) {
+          return {
+            content: [{ type: 'text', text: `No archived tasks for project ${params.project}` }],
+          };
+        }
+      } else if (tasks.length === 0) {
+        return {
+          content: [{ type: 'text', text: 'No archived tasks' }],
+        };
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              tasks.map((t) => decodeTaskText({ ...t, archivedAt: t.archivedAt ?? t.updated })),
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+
+    case 'get_archived_task': {
+      const { id } = TaskIdSchema.parse(args);
+      const archivedTasks = await api<Task[]>('/api/tasks/archived');
+      const task = findArchivedTask(archivedTasks, id);
+
+      if (!task) {
+        return {
+          content: [{ type: 'text', text: `Archived task not found: ${id}` }],
+          isError: true,
+        };
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              decodeTaskText({ ...task, archivedAt: task.archivedAt ?? task.updated }),
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+
+    case 'restore_task': {
+      const { id } = TaskIdSchema.parse(args);
+      // The server restore endpoint matches exact ids only, so resolve first.
+      const archivedTasks = await api<Task[]>('/api/tasks/archived');
+      const task = findArchivedTask(archivedTasks, id);
+
+      if (!task) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Task not found in archive: ${id} (it may be active or already restored)`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      let restored: Task;
+      try {
+        restored = await api<Task>(`/api/tasks/${task.id}/restore`, { method: 'POST' });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/not found/i.test(message)) {
+          return {
+            content: [{ type: 'text', text: `Task was already restored: ${task.id}` }],
+            isError: true,
+          };
+        }
+        throw error;
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Task restored: ${task.id} (status: ${restored.status})\n${JSON.stringify(decodeTaskText(restored), null, 2)}`,
+          },
+        ],
       };
     }
 

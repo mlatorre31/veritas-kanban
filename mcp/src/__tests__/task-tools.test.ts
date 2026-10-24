@@ -35,8 +35,8 @@ describe('Task MCP Tools', () => {
   });
 
   describe('Tool definitions', () => {
-    it('should export 6 task tools', () => {
-      expect(taskTools).toHaveLength(6);
+    it('should export 9 task tools', () => {
+      expect(taskTools).toHaveLength(9);
     });
 
     it('should have correct tool names', () => {
@@ -48,6 +48,9 @@ describe('Task MCP Tools', () => {
         'update_task',
         'archive_task',
         'delete_task',
+        'list_archived_tasks',
+        'get_archived_task',
+        'restore_task',
       ]);
     });
 

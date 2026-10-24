@@ -444,6 +444,7 @@ export class TaskService {
         agent: data.agent,
         created: data.created || new Date().toISOString(),
         updated: data.updated || new Date().toISOString(),
+        archivedAt: data.archivedAt,
         git: data.git,
         github: data.github,
         attempt: data.attempt,
@@ -1024,14 +1025,31 @@ export class TaskService {
       return false;
     }
 
-    // Archive ALL matching files (cleanup orphaned files from title changes)
+    // Archive ALL matching files (cleanup orphaned files from title changes).
+    // Only `archivedAt` is added: the raw frontmatter and body are re-emitted via
+    // gray-matter so keys outside parseTaskFile's whitelist and body sections such
+    // as `## Review Comments` survive untouched. The live file is never rewritten:
+    // it is read, staged into a temp file in the archive dir, renamed into place,
+    // then unlinked.
     await Promise.all(
       allFilenames.map(async (filename) => {
         const sourcePath = path.join(this.tasksDir, filename);
         const destPath = path.join(this.archiveDir, filename);
+        const tmpPath = path.join(this.archiveDir, `${filename}.tmp`);
         await withFileLock(sourcePath, async () => {
           this.markWrite();
-          await fs.rename(sourcePath, destPath);
+          const raw = await fs.readFile(sourcePath, 'utf-8');
+          const parsed = matter(raw);
+          const data = { ...parsed.data, archivedAt: new Date().toISOString() };
+          const stampedContent = matter.stringify(parsed.content, data);
+          try {
+            await fs.writeFile(tmpPath, stampedContent, 'utf-8');
+            await fs.rename(tmpPath, destPath);
+          } catch (err) {
+            await fs.unlink(tmpPath).catch(() => {});
+            throw err;
+          }
+          await fs.unlink(sourcePath);
         });
         log.debug({ taskId: id, filename }, 'Archived task file');
       })
@@ -1113,20 +1131,43 @@ export class TaskService {
     const sourcePath = path.join(this.archiveDir, actualFilename);
     const destPath = path.join(this.tasksDir, actualFilename);
 
-    // Update status to done
+    // Update status to done. Single clock read: the returned object and the
+    // stamped frontmatter must agree, otherwise the restored task's `updated`
+    // would silently differ from what this call returned on the next reload.
+    const now = new Date().toISOString();
     const restoredTask: Task = {
       ...task,
       status: 'done',
-      updated: new Date().toISOString(),
+      updated: now,
+      archivedAt: undefined,
     };
 
-    const content = this.taskToMarkdown(restoredTask);
-
+    // The restore path mirrors archive: the raw frontmatter and body are
+    // re-emitted via gray-matter, so keys outside parseTaskFile's whitelist and
+    // body sections such as `## Review Comments` survive. Only `status` and
+    // `updated` are stamped and `archivedAt` is dropped. The archived file is
+    // never rewritten: it is read, staged into a temp file in the active dir,
+    // renamed into place, then unlinked.
+    const tmpPath = path.join(this.tasksDir, `${actualFilename}.tmp`);
     await withFileLock(destPath, async () => {
-      // Move back to active and set status to done
-      await fs.rename(sourcePath, destPath);
       this.markWrite();
-      await fs.writeFile(destPath, content, 'utf-8');
+      const raw = await fs.readFile(sourcePath, 'utf-8');
+      const parsed = matter(raw);
+      const data: Record<string, unknown> = {
+        ...parsed.data,
+        status: 'done',
+        updated: now,
+      };
+      delete data.archivedAt;
+      const restoredContent = matter.stringify(parsed.content, data);
+      try {
+        await fs.writeFile(tmpPath, restoredContent, 'utf-8');
+        await fs.rename(tmpPath, destPath);
+      } catch (err) {
+        await fs.unlink(tmpPath).catch(() => {});
+        throw err;
+      }
+      await fs.unlink(sourcePath);
     });
 
     // Restore attachments from archive

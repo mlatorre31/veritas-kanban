@@ -188,6 +188,8 @@ export interface Task {
   sprint?: string;
   created: string;
   updated: string;
+  // ISO timestamp stamped when the task is archived; cleared on restore
+  archivedAt?: string;
 
   // Agent assignment — "auto" uses routing engine, or a specific agent slug
   agent?: AgentType | 'auto';
