@@ -1,8 +1,10 @@
 # MCP Server — Veritas Kanban
 
-> **36 tools · 8 categories · stdio transport · zero external dependencies**
+> **39 tools · 8 categories · stdio transport · zero external dependencies**
 
-The Veritas Kanban MCP server lets any [Model Context Protocol](https://modelcontextprotocol.io/) client — Claude Desktop, OpenClaw, Cursor, Cline, Codex, or your own tooling — manage tasks, sprints, projects, comments, agents, automation, notifications, and summaries through a single stdio process.
+The Veritas Kanban MCP server lets an [MCP](https://modelcontextprotocol.io/) client manage tasks, sprints, projects, comments, agents, automation, notifications, and summaries through a single stdio process.
+
+> **Protocol requirement:** the server speaks MCP `2026-07-28` only. Clients with automatic negotiation (opencode, Hermes) connect without configuration; a client that opens with the legacy `initialize` handshake is rejected with `-32022` and `data.supported: ["2026-07-28"]`.
 
 ---
 
@@ -15,7 +17,7 @@ The Veritas Kanban MCP server lets any [Model Context Protocol](https://modelcon
   - [Production](#production)
 - [Configuration Reference](#configuration-reference)
 - [Tool Catalog](#tool-catalog)
-  - [Task Management (6 tools)](#task-management-6-tools)
+  - [Task Management (9 tools)](#task-management-9-tools)
   - [Agent Control (2 tools)](#agent-control-2-tools)
   - [Automation (4 tools)](#automation-4-tools)
   - [Notifications (3 tools)](#notifications-3-tools)
@@ -37,7 +39,7 @@ The Veritas Kanban MCP server lets any [Model Context Protocol](https://modelcon
 Use the MCP server when:
 
 - Your AI assistant (Claude Desktop, Cursor, etc.) needs **structured tool access** to VK — not raw HTTP calls.
-- You want **one process** that exposes all 36 VK operations with typed inputs and validated outputs.
+- You want **one process** that exposes all 39 VK operations with typed inputs and validated outputs.
 - You're building **agent orchestration** and need task/sprint/automation lifecycle management over MCP.
 
 Don't use it when:
@@ -62,7 +64,7 @@ Don't use it when:
 │  ┌────────────┐  ┌────────────┐  ┌───────────┐  │
 │  │ Tool       │  │ Resource   │  │ Transport  │  │
 │  │ Registry   │  │ Provider   │  │ (stdio)    │  │
-│  │ (36 tools) │  │ (kanban:// │  │            │  │
+│  │ (39 tools) │  │ (kanban:// │  │            │  │
 │  │            │  │  URIs)     │  │            │  │
 │  └──────┬─────┘  └──────┬─────┘  └───────────┘  │
 │         │               │                        │
@@ -86,7 +88,7 @@ Don't use it when:
 - **Stdio transport only** — the MCP server is a child process of the client. No network ports opened.
 - **Stateless proxy** — every tool call translates to one or more HTTP requests to the VK server. The MCP process holds no state.
 - **Zod validation** — all tool inputs are validated with Zod schemas before hitting the API.
-- **@modelcontextprotocol/sdk v1.27** — uses the official TypeScript SDK.
+- **MCP SDK v2** (`@modelcontextprotocol/server` 2.4.0): official TypeScript SDK, served modern-only.
 
 ---
 
@@ -129,7 +131,11 @@ Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_
 }
 ```
 
+> **Check client protocol support:** these instructions assume your client negotiates MCP `2026-07-28`; a client that only opens with the legacy `initialize` handshake is rejected with `-32022`, so confirm your client's protocol support before wiring it up.
+
 For **Cursor**, add the same block to `.cursor/mcp.json` in your project root.
+
+> **Check client protocol support:** these instructions assume your client negotiates MCP `2026-07-28`; a client that only opens with the legacy `initialize` handshake is rejected with `-32022`, so confirm your client's protocol support before wiring it up.
 
 For **OpenClaw**, add to your OpenClaw MCP config:
 
@@ -148,16 +154,19 @@ For **OpenClaw**, add to your OpenClaw MCP config:
 }
 ```
 
+> **Check client protocol support:** these instructions assume your client negotiates MCP `2026-07-28`; a client that only opens with the legacy `initialize` handshake is rejected with `-32022`, so confirm your client's protocol support before wiring it up.
+
 Omit `VK_API_KEY` only for read-only localhost checks. Write tools need a key unless localhost bypass grants an `agent` or `admin` role.
 
 **Verify discovery works:**
 
 ```bash
 # Quick smoke test — run the MCP server directly and send a tools/list request
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | \
+# Modern requests carry the _meta envelope (see Protocol requirement above)
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | \
   VK_API_URL=http://localhost:3001 node mcp/dist/index.js 2>/dev/null | \
   head -1 | jq '.result.tools | length'
-# Expected output: 36
+# Expected output: 39
 ```
 
 **Verify read/write auth works:**
@@ -169,17 +178,17 @@ export VK_API_URL=http://localhost:3001
 export VK_API_KEY=your-agent-api-key
 
 # Read check: call list_tasks
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{"status":"todo"}}}' | \
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{"status":"todo"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | \
   node mcp/dist/index.js 2>/dev/null | \
   head -1 | jq -e '.result.content[0].text | fromjson | type == "array"'
 
 # Write check: create a temporary task
-MCP_TASK_ID=$(echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"MCP auth smoke test","type":"automation","priority":"low","description":"Temporary task created by MCP auth smoke test."}}}' | \
+MCP_TASK_ID=$(echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"MCP auth smoke test","type":"automation","priority":"low","description":"Temporary task created by MCP auth smoke test."},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | \
   node mcp/dist/index.js 2>/dev/null | \
   head -1 | jq -r '.result.content[0].text | capture("Task created: (?<id>[^\\n]+)").id')
 
 # Cleanup
-echo "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_task\",\"arguments\":{\"id\":\"$MCP_TASK_ID\"}}}" | \
+echo "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_task\",\"arguments\":{\"id\":\"$MCP_TASK_ID\"},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}" | \
   node mcp/dist/index.js 2>/dev/null | \
   head -1 | jq -e '.result.content[0].text | startswith("Task deleted: ")'
 ```
@@ -189,6 +198,8 @@ Expected result: the read command exits `0`, the write command captures a task I
 ### Codex
 
 OpenAI Codex can also use the Veritas Kanban MCP server. This is the recommended setup when Codex should update tasks, read board context, or coordinate through Veritas instead of making ad hoc HTTP calls.
+
+> **Check client protocol support:** these instructions assume your client negotiates MCP `2026-07-28`; a client that only opens with the legacy `initialize` handshake is rejected with `-32022`, so confirm your client's protocol support before wiring it up.
 
 Local development:
 
@@ -279,16 +290,19 @@ These are set in `server/.env`, not in the MCP client config:
 
 ## Tool Catalog
 
-### Task Management (6 tools)
+### Task Management (9 tools)
 
-| Tool           | Description                             | Required Inputs | Key Options                                                               |
-| -------------- | --------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `list_tasks`   | List all tasks, optionally filtered     | _(none)_        | `status`, `type`, `project`, `sprint`                                     |
-| `get_task`     | Get task by ID (supports partial match) | `id`            | —                                                                         |
-| `create_task`  | Create a new task                       | `title`         | `type`, `priority`, `project`, `sprint`                                   |
-| `update_task`  | Update task fields                      | `id`            | `title`, `description`, `status`, `type`, `priority`, `project`, `sprint` |
-| `archive_task` | Archive a completed task                | `id`            | —                                                                         |
-| `delete_task`  | Permanently delete a task               | `id`            | —                                                                         |
+| Tool                  | Description                                         | Required Inputs | Key Options                                                               |
+| --------------------- | --------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
+| `list_tasks`          | List all tasks, optionally filtered                 | _(none)_        | `status`, `type`, `project`, `sprint`                                     |
+| `get_task`            | Get task by ID (supports partial match)             | `id`            | —                                                                         |
+| `create_task`         | Create a new task                                   | `title`         | `type`, `priority`, `project`, `sprint`                                   |
+| `update_task`         | Update task fields                                  | `id`            | `title`, `description`, `status`, `type`, `priority`, `project`, `sprint` |
+| `archive_task`        | Archive a completed task                            | `id`            | —                                                                         |
+| `delete_task`         | Permanently delete a task                           | `id`            | —                                                                         |
+| `list_archived_tasks` | List archived tasks, optionally filtered            | _(none)_        | `project`                                                                 |
+| `get_archived_task`   | Get an archived task by ID (supports partial match) | `id`            | -                                                                         |
+| `restore_task`        | Restore an archived task to the active board        | `id`            | -                                                                         |
 
 <details>
 <summary><strong>Examples</strong></summary>
@@ -751,7 +765,7 @@ All tool errors return:
 VK_API_URL=http://localhost:3001 VK_API_KEY=your-agent-api-key node mcp/dist/index.js
 
 # Test a specific tool via stdin
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}' | \
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | \
   VK_API_URL=http://localhost:3001 node mcp/dist/index.js 2>/dev/null | jq .
 
 # Check VK server health
@@ -780,13 +794,13 @@ Configure telemetry retention in `server/.env`:
 
 ## Versioning & Compatibility
 
-| Component          | Version      | Notes                       |
-| ------------------ | ------------ | --------------------------- |
-| MCP server package | `4.0.0`      | Matches VK server version   |
-| MCP SDK            | `1.27.1`     | `@modelcontextprotocol/sdk` |
-| MCP protocol       | `2024-11-05` | Latest stable spec          |
-| Node.js            | `≥ 22`       | Matches the repo runtime    |
-| TypeScript         | `6.0+`       | Build dependency only       |
+| Component          | Version      | Notes                                                   |
+| ------------------ | ------------ | ------------------------------------------------------- |
+| MCP server package | `4.4.0`      | Matches VK server version                               |
+| MCP SDK            | `2.4.0`      | `@modelcontextprotocol/server` + `core`                 |
+| MCP protocol       | `2026-07-28` | Modern-only: legacy `initialize` rejected with `-32022` |
+| Node.js            | `≥ 22`       | Matches the repo runtime                                |
+| TypeScript         | `6.0+`       | Build dependency only                                   |
 
 **Breaking change policy:**
 
@@ -809,7 +823,7 @@ Yes. Each MCP client spawns its own instance. They're stateless — no coordinat
 Tool calls will fail with connection errors (`ECONNREFUSED`). The MCP server stays alive and will work again once VK is reachable.
 
 **Q: Can I use this with non-Claude MCP clients?**
-Yes. Any MCP-compatible client works — Cursor, Cline, Continue, Zed, or custom implementations. The config format may differ slightly per client.
+Yes, as long as the client negotiates MCP `2026-07-28`. opencode and Hermes do so automatically; a client that only implements the legacy `initialize` handshake is rejected with `-32022`. The config format may differ slightly per client.
 
 **Q: How do I add a new tool?**
 
@@ -826,4 +840,4 @@ The `findTask` utility matches the last N characters of a task ID (minimum 6). I
 
 ---
 
-_Last updated: 2026-05-16 · VK v4.3.2 · 36 tools / 8 categories_
+_Last updated: 2026-11-08 · VK v4.4.0 · 39 tools / 8 categories_
