@@ -80,6 +80,25 @@ export default [
     },
   },
 
+  // MCP maintenance scripts (Node, raw fetch against a local gateway)
+  {
+    files: ['mcp/scripts/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        AbortController: 'readonly',
+        AbortSignal: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+      },
+    },
+  },
+
   // React/TypeScript files (web)
   {
     files: ['web/src/**/*.tsx', 'web/src/**/*.ts'],
