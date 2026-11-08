@@ -16,6 +16,7 @@
  */
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import net from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -289,14 +290,55 @@ describe('protocol negotiation over stdio', () => {
     );
     const elapsedMs = Date.now() - startedAt;
 
-    // A VK outage is a tool-level error result, not a protocol error, and the
-    // 30s API timeout must bound it.
+    // A refused connection bounds the call immediately; the 30s API timeout is
+    // not what this scenario exercises. The black-hole case below pins the
+    // timeout path.
     expect(call.error).toBeUndefined();
     expect(call.result?.isError).toBe(true);
     // The error return path is result-compliant too (requirements M9).
     expect(call.result?.resultType).toBe('complete');
     expect(elapsedMs).toBeLessThan(31_000);
   }, 45_000);
+
+  it('maps a hung VK API resource read to -32603', async () => {
+    // A listener that accepts connections and never answers. The closed-port
+    // seam above cannot see this class: connection refusal fails at once,
+    // while a hung request only ends through the API timeout.
+    const sockets = new Set<net.Socket>();
+    const blackHole = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise<void>((resolve) => blackHole.listen(0, '127.0.0.1', resolve));
+    const { port } = blackHole.address() as net.AddressInfo;
+
+    try {
+      const server = start({
+        VK_API_URL: `http://127.0.0.1:${port}`,
+        VK_API_TIMEOUT_MS: '2000',
+      });
+      await server.request('server/discover', modernParams());
+
+      const startedAt = Date.now();
+      const response = await server.request(
+        'resources/read',
+        modernParams({ uri: 'kanban://task/hung' }),
+        8_000
+      );
+      const elapsedMs = Date.now() - startedAt;
+
+      // Any non-protocol error on a resource path must surface as the JSON-RPC
+      // internal error, not the DOMException timeout code 23.
+      expect(response.error?.code).toBe(-32603);
+      expect(response.error?.code).not.toBe(23);
+      expect(response.error?.message).toMatch(/timeout/i);
+      // The 2s API timeout, not the request bound, ends the call.
+      expect(elapsedMs).toBeLessThan(8_000);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => blackHole.close(() => resolve()));
+    }
+  });
 
   it('characterizes a tools/list without _meta', async () => {
     const server = start();

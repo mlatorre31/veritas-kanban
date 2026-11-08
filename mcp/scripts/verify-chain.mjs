@@ -174,9 +174,7 @@ async function waitForHealth(timeoutMs, signal) {
         // Clamp to the remaining wait so one stalled probe cannot overrun it.
         signal: AbortSignal.any([
           signal,
-          AbortSignal.timeout(
-            Math.max(1, Math.min(HEALTH_TIMEOUT_MS, deadline - Date.now()))
-          ),
+          AbortSignal.timeout(Math.max(1, Math.min(HEALTH_TIMEOUT_MS, deadline - Date.now()))),
         ]),
       });
       const body = (await response.text()).trim();
@@ -340,7 +338,11 @@ try {
       discoverResult.supportedVersions.includes(MODERN_VERSION),
     discoverResult?.supportedVersions
   );
-  check('discover resultType is complete', discoverResult?.resultType === 'complete', discoverResult?.resultType);
+  check(
+    'discover resultType is complete',
+    discoverResult?.resultType === 'complete',
+    discoverResult?.resultType
+  );
   if (discoverResult) {
     printJson('DiscoverResult:', discoverResult);
   }
@@ -351,8 +353,14 @@ try {
   const tools = listResult?.tools;
   check('tools/list returns tools', Array.isArray(tools) && tools.length > 0, tools?.length);
   check('tools/list carries ttlMs', typeof listResult?.ttlMs === 'number', listResult?.ttlMs);
-  check('tools/list carries cacheScope', typeof listResult?.cacheScope === 'string', listResult?.cacheScope);
-  log(`Tools: ${Array.isArray(tools) ? tools.length : 0}; hints: ttlMs=${listResult?.ttlMs} cacheScope=${listResult?.cacheScope}`);
+  check(
+    'tools/list carries cacheScope',
+    typeof listResult?.cacheScope === 'string',
+    listResult?.cacheScope
+  );
+  log(
+    `Tools: ${Array.isArray(tools) ? tools.length : 0}; hints: ttlMs=${listResult?.ttlMs} cacheScope=${listResult?.cacheScope}`
+  );
 
   // 3. A real tool call against VK data.
   const call = await post(
@@ -360,7 +368,10 @@ try {
     modernRequest('tools/call', { name: 'list_tasks', arguments: {} })
   );
   const callResult = call.message?.result;
-  check('tools/call resultType is complete in the raw body', call.rawText.includes('"resultType":"complete"'));
+  check(
+    'tools/call resultType is complete in the raw body',
+    call.rawText.includes('"resultType":"complete"')
+  );
   check('tools/call result is not an error', callResult?.isError !== true, callResult);
   let tasks = null;
   try {
@@ -397,14 +408,20 @@ try {
     },
   };
   const legacy = await post('initialize 2025-11-25 (posture check)', legacyRequest);
-  check('legacy initialize is rejected with -32022', legacy.message?.error?.code === -32022, legacy.message?.error);
+  check(
+    'legacy initialize is rejected with -32022',
+    legacy.message?.error?.code === -32022,
+    legacy.message?.error
+  );
   check(
     'rejection names 2026-07-28 as supported',
     Array.isArray(legacy.message?.error?.data?.supported) &&
       legacy.message.error.data.supported.includes(MODERN_VERSION),
     legacy.message?.error?.data
   );
-  log(`Legacy rejection shape: HTTP ${legacy.status} (${legacy.shape}), code ${legacy.message?.error?.code}`);
+  log(
+    `Legacy rejection shape: HTTP ${legacy.status} (${legacy.shape}), code ${legacy.message?.error?.code}`
+  );
 
   // 5. Gateway health endpoint.
   log(`\n=== GET ${healthUrl}`);

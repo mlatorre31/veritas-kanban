@@ -51,7 +51,14 @@ Tasks 003 and 004:
    `RUN npm install -g supergateway@4.2.1`.
 2. Record the currently deployed image SHA (the `homelab` commit in the compose build
    context) for the rollback step.
-3. Re-run the local chain verification on the final tree, against a running VK server:
+3. Tag the running image as the pre-cutover safeguard, while it is still what
+   `veritas-kanban:homelab` points at:
+
+   ```bash
+   docker tag veritas-kanban:homelab veritas-kanban:pre-sdk2
+   ```
+
+4. Re-run the local chain verification on the final tree, against a running VK server:
 
    ```bash
    pnpm --filter @veritas-kanban/mcp build
@@ -109,11 +116,13 @@ status code.
    ```
 
 4. Binding-header pass-through through Traefik. Every `2026-07-28` POST must carry
-   `mcp-protocol-version`, `mcp-method`, and, for `tools/call`, `mcp-name`; supergateway
-   enforces them itself and rejects a missing header with `400 -32020` before the child is
-   reached. HTTP header names are case-insensitive, so these are the same headers a client
-   or the Traefik access log shows as `Mcp-Method`, `Mcp-Name`, `MCP-Protocol-Version`.
-   Two checks:
+   `mcp-protocol-version` and `mcp-method`, plus `mcp-name` on the methods whose request
+   selects a named target: for `tools/call` it is the tool name and for `resources/read`
+   it is the URI (supergateway 4.2.1's `NAME_FIELDS` mapping). Methods without a named
+   target carry only the first two. Supergateway enforces the headers itself and rejects a
+   missing or mismatched one with `400 -32020` before the child is reached. HTTP header
+   names are case-insensitive, so these are the same headers a client or the Traefik
+   access log shows as `Mcp-Method`, `Mcp-Name`, `MCP-Protocol-Version`. Two checks:
    - Step 2 succeeding already proves all three headers arrived, since the gateway would
      otherwise have answered `400 -32020` and no task data would be returned.
    - Repeat step 2 with the `-H 'mcp-name: list_tasks'` header removed. Expect `400` with
@@ -122,6 +131,14 @@ does not match the request body"}}` and no task data. That confirms the gateway 
      the header set as sent (nothing upstream strips it) and that the rejection path is
      the gateway's, not the child's. The same shape comes back when
      `mcp-protocol-version` is removed.
+
+5. Hermes reconnection. After restarting the Hermes gateway (see Client activation), confirm
+   it reconnected to the migrated server: the gateway log (`journalctl` for the gateway
+   service, or the container log) shows its MCP connect line with the tool count (39
+   tools), or one real tool call through Hermes, such as `list_tasks`, returns task data. A
+   gateway that never logs the connect, or repeated tool-call failures against a healthy
+   vk-mcp container, means it has not reconnected; that is a rollback trigger (see
+   Rollback).
 
 ## Client activation
 
@@ -140,7 +157,8 @@ does not match the request body"}}` and no task data. That confirms the gateway 
   it falls back to `server/discover`, and it picks up the new cache hints. Its schema
   cache refreshes through the new `ttlMs: 0` / `cacheScope: "private"` values. A transient
   tool-call error window during the container recreate is normal; retries after the
-  container is healthy should succeed. No Hermes config change.
+  container is healthy should succeed. No Hermes config change. Confirm reconnection with
+  post-cutover step 5.
 
 ## Healthcheck
 
@@ -155,15 +173,28 @@ not `/healthz` alone, as the liveness signal for the child.
 
 ## Rollback
 
-Redeploy the previous image SHA:
+Restore the pre-cutover image:
 
 1. Restore the previous `homelab` commit SHA in the compose build context (the value
    recorded before cutover).
-2. Rebuild and restart the two services with the same command as the cutover:
-   `docker compose up -d --build veritas-kanban vk-mcp`.
-3. Optional pre-cutover safeguard: tag the running image before the cutover
-   (`docker tag veritas-kanban:homelab veritas-kanban:pre-sdk2`) so a rollback can start
-   the old image without a rebuild.
+2. Restore the pre-cutover image under the deployed tag, using the safeguard taken before
+   cutover:
+
+   ```bash
+   docker tag veritas-kanban:pre-sdk2 veritas-kanban:homelab
+   ```
+
+3. Start the two services from that image, explicitly without `--build` so the restore is
+   not replaced by a rebuild from source:
+
+   ```bash
+   docker compose up -d veritas-kanban vk-mcp
+   ```
+
+Rollback triggers: a failing post-cutover probe that a retry does not clear, a gateway
+healthcheck failure with a dead child, or the Hermes gateway failing to reconnect (no MCP
+connect line with the tool count, or repeated tool-call failures, against a healthy vk-mcp
+container).
 
 Rollback is client-safe with no config change: the previous image serves `2025-11-25`,
 which is what both consumers run today. opencode returns to one connection per directory

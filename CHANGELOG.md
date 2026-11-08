@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-11-08
+
+### Changed
+
+- Bumped the release from `4.3.2` to `4.4.0` across the root, shared, server, web, CLI, and MCP package manifests, plus the README version badge.
+- The MCP server speaks protocol revision `2026-07-28` only (modern-only), served through MCP SDK v2 (`@modelcontextprotocol/server` 2.4.0) and relayed by supergateway 4.2.1.
+- Bounded every MCP VK API request at 30s (overridable with `VK_API_TIMEOUT_MS`), so a hung VK call can no longer stall an endpoint.
+- Unknown tool names and reads of missing task resources now answer JSON-RPC `-32602` (Invalid Params) instead of an error text result or `-32002`.
+
 ## [4.3.2] - 2026-05-16
 
 ### Added

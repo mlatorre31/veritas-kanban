@@ -9,11 +9,17 @@ import { createApiClient } from '@veritas-kanban/shared';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 
-vi.mock('../utils/api.js', () => ({
-  api: (...args: unknown[]) => apiMock(...args),
-}));
+vi.mock('../utils/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/api.js')>();
+
+  return {
+    ...actual,
+    api: (...args: unknown[]) => apiMock(...args),
+  };
+});
 
 import { findTask } from '../utils/find.js';
+import { handleSummaryTool } from '../tools/summary.js';
 
 const fetchMock = vi.fn();
 
@@ -85,5 +91,24 @@ describe('api client timeout signaling', () => {
 
     expect(apiMock).toHaveBeenCalledWith('/api/tasks');
     expect(task?.id).toBe('task_2');
+  });
+
+  it('bounds the exported mcp api client with an AbortSignal', async () => {
+    const { api: realApi } =
+      await vi.importActual<typeof import('../utils/api.js')>('../utils/api.js');
+
+    await realApi('/api/tasks');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(capturedInit().signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('bounds the get_memory_summary fetch with an AbortSignal', async () => {
+    const result = await handleSummaryTool('get_memory_summary', { hours: 1 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/summary/memory?hours=1');
+    expect(capturedInit().signal).toBeInstanceOf(AbortSignal);
+    expect(result.content[0].text).toBe(JSON.stringify({ success: true, data: [] }));
   });
 });

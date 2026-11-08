@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import {
+  INTERNAL_ERROR,
   INVALID_PARAMS,
   ProtocolError,
   ResourceNotFoundError,
@@ -39,6 +40,29 @@ const allTools = [
   ...commentTools,
   ...projectTools,
 ];
+
+/**
+ * Re-throw a VK failure from a resource handler as a protocol error. The SDK
+ * copies a thrown error's numeric `code` onto the wire, and a fetch timeout is
+ * a DOMException with code 23; anything that is not already a v2 protocol error
+ * becomes Internal Error, with its message preserved.
+ */
+function asProtocolError(error: unknown): ProtocolError {
+  if (error instanceof ProtocolError) {
+    return error;
+  }
+
+  return new ProtocolError(INTERNAL_ERROR, error instanceof Error ? error.message : String(error));
+}
+
+/** VK task list for the resource handlers, with VK failures mapped to a protocol code. */
+async function fetchResourceTasks(): Promise<Task[]> {
+  try {
+    return await api<Task[]>('/api/tasks');
+  } catch (error) {
+    throw asProtocolError(error);
+  }
+}
 
 // Create MCP server
 function buildServer(): Server {
@@ -113,7 +137,7 @@ function buildServer(): Server {
 
   // List available resources
   server.setRequestHandler('resources/list', async () => {
-    const tasks = await api<Task[]>('/api/tasks');
+    const tasks = await fetchResourceTasks();
 
     return {
       resources: [
@@ -144,7 +168,7 @@ function buildServer(): Server {
     const { uri } = request.params;
 
     if (uri === 'kanban://tasks') {
-      const tasks = await api<Task[]>('/api/tasks');
+      const tasks = await fetchResourceTasks();
       return {
         contents: [
           {
@@ -157,7 +181,7 @@ function buildServer(): Server {
     }
 
     if (uri === 'kanban://tasks/active') {
-      const tasks = await api<Task[]>('/api/tasks');
+      const tasks = await fetchResourceTasks();
       const active = tasks.filter((t) => t.status === 'in-progress' || t.status === 'blocked');
       return {
         contents: [
@@ -172,7 +196,12 @@ function buildServer(): Server {
 
     if (uri.startsWith('kanban://task/')) {
       const id = uri.replace('kanban://task/', '');
-      const task = await findTask(id);
+      let task: Task | null;
+      try {
+        task = await findTask(id);
+      } catch (error) {
+        throw asProtocolError(error);
+      }
 
       if (!task) {
         throw new ResourceNotFoundError(uri, `Task not found: ${id}`);
