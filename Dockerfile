@@ -79,7 +79,7 @@ RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 
 # MCP stdio → HTTP bridge: the vk-mcp service overrides CMD to run
 # `supergateway --stdio "node /app/mcp/dist/index.js"`.
-RUN npm install -g supergateway@4.1.0
+RUN npm install -g supergateway@4.2.1
 
 # Security: run as non-root
 RUN addgroup -g 1001 -S nodejs && \
