@@ -81,12 +81,28 @@ export function buildApiHeaders(headers?: HeadersInit, apiKey = getEnv('VK_API_K
 /**
  * Create an API client instance
  * @param baseUrl - Base URL for the API (default: http://localhost:3001)
+ * @param apiKey - API key override (default: VK_API_KEY env var)
+ * @param opts - Optional client options
+ * @param opts.timeoutMs - Bound each request to this many milliseconds via AbortSignal.timeout,
+ *   combined with any caller-provided `options.signal`
  * @returns API client function
  */
-export function createApiClient(baseUrl = DEFAULT_BASE, apiKey = getEnv('VK_API_KEY')) {
+export function createApiClient(
+  baseUrl = DEFAULT_BASE,
+  apiKey = getEnv('VK_API_KEY'),
+  opts?: { timeoutMs?: number }
+) {
   return async function api<T>(path: string, options?: RequestInit): Promise<T> {
+    const callerSignal = options?.signal;
+    const timeoutSignal = opts?.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined;
+    const signal =
+      callerSignal && timeoutSignal
+        ? AbortSignal.any([callerSignal, timeoutSignal])
+        : (callerSignal ?? timeoutSignal);
+
     const res = await fetch(`${baseUrl}${path}`, {
       ...options,
+      signal,
       headers: buildApiHeaders(options?.headers, apiKey),
     });
 

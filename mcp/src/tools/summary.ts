@@ -1,4 +1,4 @@
-import { api, API_BASE, buildApiHeaders } from '../utils/api.js';
+import { api, API_BASE, buildApiHeaders, VK_API_TIMEOUT_MS } from '../utils/api.js';
 import { decodeTaskText } from '../utils/decode.js';
 
 export const summaryTools = [
@@ -29,9 +29,7 @@ export const summaryTools = [
 export async function handleSummaryTool(name: string, args: any): Promise<any> {
   switch (name) {
     case 'get_summary': {
-      const summary = await api<{ highPriority?: Array<{ title?: string }> }>(
-        '/api/summary',
-      );
+      const summary = await api<{ highPriority?: Array<{ title?: string }> }>('/api/summary');
       const decoded = summary.highPriority
         ? { ...summary, highPriority: summary.highPriority.map(decodeTaskText) }
         : summary;
@@ -44,6 +42,7 @@ export async function handleSummaryTool(name: string, args: any): Promise<any> {
       const hours = (args as { hours?: number })?.hours || 24;
       const res = await fetch(`${API_BASE}/api/summary/memory?hours=${hours}`, {
         headers: buildApiHeaders(),
+        signal: AbortSignal.timeout(VK_API_TIMEOUT_MS),
       });
       const markdown = await res.text();
       if (!res.ok) {

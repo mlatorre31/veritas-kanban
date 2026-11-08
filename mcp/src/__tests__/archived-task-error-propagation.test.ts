@@ -7,13 +7,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 
-vi.mock('@veritas-kanban/shared', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    api: (...args: unknown[]) => apiMock(...args),
-  };
-});
+vi.mock('../utils/api.js', () => ({
+  api: (...args: unknown[]) => apiMock(...args),
+}));
 
 import { handleTaskTool } from '../tools/tasks.js';
 
