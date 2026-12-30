@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The MCP `add_comment` tool now rejects text over 2000 characters locally with an error naming the field and limit, instead of forwarding it to the REST API where only "Validation failed" comes back.
+
 ## [4.4.0] - 2026-11-08
 
 ### Changed
