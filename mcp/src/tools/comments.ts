@@ -6,7 +6,10 @@ import { decodeTaskText, decodeCommentText } from '../utils/decode.js';
 // Tool input schemas
 const AddCommentSchema = z.object({
   taskId: z.string().min(1),
-  text: z.string().min(1),
+  text: z
+    .string()
+    .min(1)
+    .max(2000, 'text must be at most 2000 characters; split longer reports into two comments'),
   agent: z.string().optional(),
 });
 
@@ -32,7 +35,7 @@ export const commentTools = [
         },
         text: {
           type: 'string',
-          description: 'Comment text',
+          description: 'Comment text (max 2000 characters; split longer reports into two comments)',
         },
         agent: {
           type: 'string',
